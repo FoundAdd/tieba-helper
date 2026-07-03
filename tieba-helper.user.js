@@ -116,6 +116,15 @@
         border-radius: 6px;
         object-fit: contain;
       }
+
+      .tm-reverse-btn {
+        cursor: pointer;
+        user-select: none;
+      }
+
+      .tm-reverse-btn:hover {
+        color: #2563eb !important;
+      }
     `;
 
     (document.head || document.documentElement).appendChild(style);
@@ -309,28 +318,64 @@
   }
 
   function handleReverseClick(event) {
-    const menuItem = event.target.closest('.tm-reverse-btn');
-    if (!menuItem) return;
+    const btn = event.target.closest('.tm-reverse-btn');
+    if (!btn) return;
 
-    const commentEl = menuItem.closest('.pb-comment-item, .pb-lzl-item, .p_thread, .lzl_single_post');
+    const commentEl = btn.closest('.pb-comment-item, .pb-lzl-item');
     if (!commentEl) return;
 
     const contentEl = findCommentContent(commentEl);
     if (!contentEl) return;
 
-    if (contentEl.hasAttribute('tm-reversed') && contentEl.getAttribute('tm-reversed') === 'true') {
-      const originalText = contentEl.getAttribute('tm-original-text');
-      contentEl.textContent = originalText || contentEl.textContent;
-      contentEl.removeAttribute('tm-reversed');
-      contentEl.removeAttribute('tm-original-text');
+    const richText = contentEl.querySelector('.pb-rich-text') || contentEl;
+
+    if (richText.hasAttribute('tm-reversed') && richText.getAttribute('tm-reversed') === 'true') {
+      const originalHTML = richText.getAttribute('tm-original-html');
+      richText.innerHTML = originalHTML || richText.innerHTML;
+      richText.removeAttribute('tm-reversed');
+      richText.removeAttribute('tm-original-html');
+      btn.textContent = '倒观';
+      btn.style.color = '';
     } else {
-      contentEl.setAttribute('tm-original-text', contentEl.textContent);
-      contentEl.textContent = reverseString(contentEl.textContent);
-      contentEl.setAttribute('tm-reversed', 'true');
+      richText.setAttribute('tm-original-html', richText.innerHTML);
+      const walker = document.createTreeWalker(richText, NodeFilter.SHOW_TEXT, null, false);
+      const textNodes = [];
+      while (walker.nextNode()) {
+        textNodes.push(walker.currentNode);
+      }
+      textNodes.forEach((node) => {
+        node.textContent = reverseString(node.textContent);
+      });
+      richText.setAttribute('tm-reversed', 'true');
+      btn.textContent = '正观';
+      btn.style.color = '#2563eb';
     }
 
     event.preventDefault();
     event.stopPropagation();
+  }
+
+  function injectReverseButtons() {
+    const comments = document.querySelectorAll('.pb-comment-item, .pb-lzl-item');
+    comments.forEach((comment) => {
+      if (comment.querySelector('.tm-reverse-btn')) return;
+
+      const btnWrapper = comment.querySelector('.btn-wrapper');
+      if (!btnWrapper) return;
+
+      const btn = document.createElement('span');
+      btn.className = 'tm-reverse-btn';
+      btn.textContent = '倒观';
+      btn.style.cssText = 'cursor: pointer; font-size: 12px; color: #9ca3af; margin-left: 8px;';
+      btn.addEventListener('mouseenter', () => { btn.style.color = '#2563eb'; });
+      btn.addEventListener('mouseleave', () => {
+        if (!comment.querySelector('.pb-rich-text[tm-reversed="true"]')) {
+          btn.style.color = '#9ca3af';
+        }
+      });
+
+      btnWrapper.appendChild(btn);
+    });
   }
 
   function installReverseEvents() {
@@ -357,6 +402,8 @@
     document.querySelectorAll('.pb-comment-item, .pb-lzl-item').forEach((comment) => {
       comment.classList.toggle(CONTENT_HIDDEN_CLASS, shouldHideCommentByContent(comment, contentRules));
     });
+
+    injectReverseButtons();
   }
 
   function scheduleApplyFeatures() {
