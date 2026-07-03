@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         贴吧助手
 // @namespace    https://tieba.baidu.com/
-// @version      1.4.0
-// @description  右侧呼出面板管理贴吧浏览增强功能，支持隐藏楼中楼预览、按正文内容隐藏评论、缩小评论图片和悬浮预览图片。
+// @version      1.5.0
+// @description  右侧呼出面板管理贴吧浏览增强功能，支持隐藏楼中楼预览、按正文内容隐藏评论、缩小评论图片、悬浮预览图片和倒观评论。
 // @match        https://tieba.baidu.com/*
 // @match        http://tieba.baidu.com/*
 // @run-at       document-start
@@ -285,6 +285,56 @@
         positionImagePreview(currentPreviewTarget);
       }
     });
+  }
+
+  // --- 倒观功能 ---
+
+  function reverseString(str) {
+    return Array.from(str).reverse().join('');
+  }
+
+  function findCommentContent(commentEl) {
+    const selectors = [
+      '.comment-content .pb-rich-text',
+      '.comment-content',
+      '.d_post_content',
+      '.p_content',
+      '.post_content'
+    ];
+    for (const sel of selectors) {
+      const el = commentEl.querySelector(sel);
+      if (el) return el;
+    }
+    return null;
+  }
+
+  function handleReverseClick(event) {
+    const menuItem = event.target.closest('.tm-reverse-btn');
+    if (!menuItem) return;
+
+    const commentEl = menuItem.closest('.pb-comment-item, .pb-lzl-item, .p_thread, .lzl_single_post');
+    if (!commentEl) return;
+
+    const contentEl = findCommentContent(commentEl);
+    if (!contentEl) return;
+
+    if (contentEl.hasAttribute('tm-reversed') && contentEl.getAttribute('tm-reversed') === 'true') {
+      const originalText = contentEl.getAttribute('tm-original-text');
+      contentEl.textContent = originalText || contentEl.textContent;
+      contentEl.removeAttribute('tm-reversed');
+      contentEl.removeAttribute('tm-original-text');
+    } else {
+      contentEl.setAttribute('tm-original-text', contentEl.textContent);
+      contentEl.textContent = reverseString(contentEl.textContent);
+      contentEl.setAttribute('tm-reversed', 'true');
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function installReverseEvents() {
+    document.addEventListener('click', handleReverseClick, true);
   }
 
   function applyFeatures() {
@@ -800,7 +850,7 @@
       createSwitch(
         'hideLzlPreview',
         '隐藏楼中楼预览',
-        '只保留“展开 N 条回复”，默认露出的楼中楼评论会被折叠。'
+        '只保留"展开 N 条回复"，默认露出的楼中楼评论会被折叠。'
       )
     );
     body.appendChild(
@@ -852,6 +902,7 @@
     installPageStyle();
     createUi();
     installImagePreviewEvents();
+    installReverseEvents();
     applyFeatures();
 
     if (!observer && document.body) {
