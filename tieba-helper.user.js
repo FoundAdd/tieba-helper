@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         贴吧助手
 // @namespace    https://tieba.baidu.com/
-// @version      1.8.0
-// @description  右侧呼出面板管理贴吧浏览增强功能，支持紧凑模式、隐藏楼中楼预览、按正文内容隐藏评论、缩小评论图片、悬浮预览图片和单条倒观。
+// @version      1.10.9
+// @description  右侧呼出面板管理贴吧浏览增强功能，支持隐藏右侧边栏、沉浸阅读、紧凑模式、隐藏楼中楼预览、按正文内容隐藏评论、缩小评论图片、悬浮预览图片和单条倒观。
 // @match        https://tieba.baidu.com/*
 // @match        http://tieba.baidu.com/*
 // @run-at       document-start
@@ -19,9 +19,20 @@
   const IMAGE_PREVIEW_CLASS = 'tm-comment-image-preview';
   const REVERSE_BUTTON_CLASS = 'tm-reverse-comment-button';
   const COMPACT_MODE_CLASS = 'tm-tieba-compact-mode';
+  const HIDE_RIGHT_SIDEBAR_CLASS = 'tm-hide-right-sidebar';
+  const IMMERSIVE_SCOPE_CLASS = 'tm-immersive-reading-active';
+  const IMMERSIVE_TOGGLE_CLASS = 'tm-immersive-reading-toggle';
+  const IMMERSIVE_HIDDEN_CLASS = 'tm-immersive-reading-hidden';
+  const IMMERSIVE_KEEP_CLASS = 'tm-immersive-reading-keep';
+  const IMMERSIVE_AVATAR_CLASS = 'tm-immersive-reading-avatar';
+  const IMMERSIVE_MINI_AVATAR_CLASS = 'tm-immersive-reading-mini-avatar';
+  const IMMERSIVE_AVATAR_ROW_CLASS = 'tm-immersive-reading-avatar-row';
+  const IMMERSIVE_STATE_ATTR = 'data-tieba-helper-immersive';
   const STORAGE_KEY = 'tm-tieba-helper-settings';
 
   const DEFAULT_SETTINGS = {
+    hideRightSidebar: true,
+    showImmersiveReadingToggle: true,
     compactMode: true,
     hideLzlPreview: true,
     hideByContent: true,
@@ -42,6 +53,7 @@
   let currentPreviewUrl = '';
   let previewEventsInstalled = false;
   const richTextSnapshots = new WeakMap();
+  const avatarMoveSnapshots = new WeakMap();
   let ui = null;
 
   function loadSettings() {
@@ -238,6 +250,105 @@
         display: none !important;
       }
 
+      .${HIDE_RIGHT_SIDEBAR_CLASS} .right-nav-bar {
+        display: none !important;
+      }
+
+      .${IMMERSIVE_TOGGLE_CLASS} {
+        display: inline-flex !important;
+        align-items: center;
+        gap: 6px;
+        margin-left: 8px;
+        color: var(--cos-color-text-tiny);
+        cursor: pointer;
+        font-size: 14px;
+        line-height: 22px;
+        vertical-align: middle;
+      }
+
+      .${IMMERSIVE_TOGGLE_CLASS}:hover {
+        color: #4070ff;
+      }
+
+      .${IMMERSIVE_TOGGLE_CLASS} input {
+        width: 14px;
+        height: 14px;
+        margin: 0;
+        accent-color: #4070ff;
+        cursor: pointer;
+      }
+
+      .${IMMERSIVE_SCOPE_CLASS} .${IMMERSIVE_HIDDEN_CLASS} {
+        display: none !important;
+      }
+
+      .${IMMERSIVE_SCOPE_CLASS} .pb-comment-item {
+        padding-top: 4px !important;
+        padding-bottom: 4px !important;
+      }
+
+      .${IMMERSIVE_SCOPE_CLASS} .comment-content {
+        margin-left: 0px !important;
+      }
+
+      .${IMMERSIVE_SCOPE_CLASS} .comment-content.no-extra-margin,
+      .${IMMERSIVE_SCOPE_CLASS} .comment-content.has-extra-margin {
+        margin-top: 0px !important;
+      }
+
+      .${IMMERSIVE_SCOPE_CLASS} .${IMMERSIVE_AVATAR_ROW_CLASS} {
+        display: flex !important;
+        align-items: flex-start !important;
+      }
+
+      .${IMMERSIVE_SCOPE_CLASS} .${IMMERSIVE_MINI_AVATAR_CLASS} {
+        box-sizing: border-box !important;
+        display: inline-flex !important;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 26px !important;
+        width: 26px !important;
+        height: 26px !important;
+        min-width: 26px !important;
+        min-height: 26px !important;
+        max-width: 26px !important;
+        max-height: 26px !important;
+        padding: 0 !important;
+        margin: 0 8px 0 0 !important;
+        overflow: hidden;
+        border-radius: 50%;
+        vertical-align: top;
+      }
+
+      .${IMMERSIVE_SCOPE_CLASS} .${IMMERSIVE_MINI_AVATAR_CLASS} > *,
+      .${IMMERSIVE_SCOPE_CLASS} .${IMMERSIVE_MINI_AVATAR_CLASS} img {
+        display: block !important;
+        width: 26px !important;
+        height: 26px !important;
+        min-width: 26px !important;
+        min-height: 26px !important;
+        max-width: 26px !important;
+        max-height: 26px !important;
+        border-radius: 50%;
+        object-fit: cover;
+      }
+
+      .${IMMERSIVE_SCOPE_CLASS} .pb-comment-item + .pb-comment-item {
+        margin-top: 12px !important;
+        border-top: 1px solid rgba(17, 24, 39, 0.12) !important;
+        padding-top: 12px !important;
+      }
+
+      .${IMMERSIVE_SCOPE_CLASS} .pb-comment-item .pb-rich-text {
+        display: block !important;
+        margin: 0 !important;
+      }
+
+      .${IMMERSIVE_SCOPE_CLASS} .pb-comment-item .image-card-wrapper {
+        display: block !important;
+        margin-top: 6px !important;
+      }
+
       .${COMPACT_MODE_CLASS} .pb-comment-item {
         padding: 4px 11px !important;
       }
@@ -328,6 +439,233 @@
   function shouldHideCommentByContent(comment, rules) {
     if (!settings.hideByContent || rules.length === 0) return false;
     return rules.includes(getCommentBodyText(comment));
+  }
+
+  function clearImmersiveDisplayClasses(comment) {
+    comment.querySelectorAll(`.${IMMERSIVE_HIDDEN_CLASS}, .${IMMERSIVE_KEEP_CLASS}`).forEach((element) => {
+      element.classList.remove(IMMERSIVE_HIDDEN_CLASS, IMMERSIVE_KEEP_CLASS);
+    });
+  }
+
+  function restoreImmersiveAvatar(comment) {
+    const snapshot = avatarMoveSnapshots.get(comment);
+    if (!snapshot) return;
+
+    const { avatar, originalParent, originalNextSibling, miniAvatar, row } = snapshot;
+    avatar.classList.remove(IMMERSIVE_AVATAR_CLASS);
+
+    if (originalParent) {
+      if (originalNextSibling && originalNextSibling.parentElement === originalParent) {
+        originalParent.insertBefore(avatar, originalNextSibling);
+      } else {
+        originalParent.appendChild(avatar);
+      }
+    }
+
+    if (miniAvatar && miniAvatar.parentElement) {
+      miniAvatar.remove();
+    }
+
+    if (row) {
+      row.classList.remove(IMMERSIVE_AVATAR_ROW_CLASS);
+    }
+
+    avatarMoveSnapshots.delete(comment);
+  }
+
+  function clearImmersiveComment(comment) {
+    restoreImmersiveAvatar(comment);
+    clearImmersiveDisplayClasses(comment);
+    comment.querySelectorAll(`.${IMMERSIVE_AVATAR_CLASS}, .${IMMERSIVE_MINI_AVATAR_CLASS}, .${IMMERSIVE_AVATAR_ROW_CLASS}`).forEach((element) => {
+      element.classList.remove(IMMERSIVE_AVATAR_CLASS, IMMERSIVE_MINI_AVATAR_CLASS, IMMERSIVE_AVATAR_ROW_CLASS);
+    });
+  }
+
+  function isLikelyAvatarElement(element) {
+    const className = String(element.className || '').toLowerCase();
+    return (
+      /(avatar|portrait|face|head-pic|user-(icon|img|image|photo|avatar))/.test(className) ||
+      Boolean(element.querySelector && element.querySelector('img'))
+    );
+  }
+
+  function findImmersiveAvatar(comment) {
+    const explicitAvatar = comment.querySelector(
+      '.comment-avatar, .user-avatar, .avatar, .avatar-wrapper, .user-icon, .user-photo, .user-img, .portrait, .face, .head-pic'
+    );
+    if (explicitAvatar) return explicitAvatar;
+
+    const content = comment.querySelector('.comment-content');
+    if (!content) return null;
+
+    for (const child of Array.from(comment.children || [])) {
+      if (child === content) break;
+      if (isLikelyAvatarElement(child)) return child;
+    }
+
+    return null;
+  }
+
+  function drawImmersiveMiniAvatar(comment, avatar, richText) {
+    const existingSnapshot = avatarMoveSnapshots.get(comment);
+    if (existingSnapshot && existingSnapshot.miniAvatar && existingSnapshot.miniAvatar.parentElement) {
+      return existingSnapshot.miniAvatar;
+    }
+
+    const content = comment.querySelector('.comment-content') || (richText ? richText.parentElement : null);
+    const row = content && content.parentElement ? content.parentElement : comment;
+    const miniAvatar = document.createElement('span');
+    const originalParent = avatar.parentElement;
+    const originalNextSibling = avatar.nextSibling;
+
+    miniAvatar.className = IMMERSIVE_MINI_AVATAR_CLASS;
+    avatar.classList.add(IMMERSIVE_AVATAR_CLASS);
+    row.classList.add(IMMERSIVE_AVATAR_ROW_CLASS);
+
+    if (content && content.parentElement === row) {
+      row.insertBefore(miniAvatar, content);
+    } else {
+      row.insertBefore(miniAvatar, row.children ? row.children[0] || null : null);
+    }
+
+    miniAvatar.appendChild(avatar);
+    avatarMoveSnapshots.set(comment, { avatar, originalParent, originalNextSibling, miniAvatar, row });
+
+    return miniAvatar;
+  }
+
+  function getImmersiveKeepRoots(comment) {
+    const roots = [];
+    const avatar = findImmersiveAvatar(comment);
+    const richText = getCommentRichText(comment) || comment.querySelector('.pb-rich-text');
+
+    if (richText) roots.push(richText);
+
+    comment.querySelectorAll('.image-card-wrapper').forEach((wrapper) => roots.push(wrapper));
+
+    if (avatar) {
+      roots.unshift(drawImmersiveMiniAvatar(comment, avatar, richText));
+    }
+
+    return Array.from(new Set(roots));
+  }
+
+  function applyImmersiveComment(comment) {
+    clearImmersiveDisplayClasses(comment);
+
+    const keepRoots = getImmersiveKeepRoots(comment);
+    if (keepRoots.length === 0) return;
+
+    keepRoots.forEach((root) => {
+      let node = root;
+      while (node && node !== comment) {
+        node.classList.add(IMMERSIVE_KEEP_CLASS);
+        node = node.parentElement;
+      }
+    });
+
+    function shouldKeepElement(element) {
+      return keepRoots.some((root) => element === root || (element.contains && element.contains(root)));
+    }
+
+    function markChildren(parent) {
+      if (keepRoots.includes(parent)) return;
+
+      Array.from(parent.children || []).forEach((child) => {
+        if (shouldKeepElement(child)) {
+          child.classList.add(IMMERSIVE_KEEP_CLASS);
+          markChildren(child);
+          return;
+        }
+
+        child.classList.add(IMMERSIVE_HIDDEN_CLASS);
+      });
+    }
+
+    markChildren(comment);
+  }
+
+  function syncImmersiveScope(scope, active) {
+    scope.classList.toggle(IMMERSIVE_SCOPE_CLASS, active);
+
+    if (!active) {
+      scope.querySelectorAll('.pb-comment-item').forEach(clearImmersiveComment);
+      return;
+    }
+
+    scope.querySelectorAll('.pb-comment-item').forEach(applyImmersiveComment);
+  }
+
+  function findImmersiveScope(tabWrapper) {
+    let current = tabWrapper.parentElement;
+
+    while (current && current !== document.body && current !== document.documentElement) {
+      if (current.querySelector('.pb-comment-item')) {
+        return current;
+      }
+
+      current = current.parentElement;
+    }
+
+    return tabWrapper.parentElement || tabWrapper;
+  }
+
+  function setImmersiveScopeActive(scope, active) {
+    scope.setAttribute(IMMERSIVE_STATE_ATTR, active ? '1' : '0');
+    syncImmersiveScope(scope, active);
+  }
+
+  function isImmersiveScopeActive(scope) {
+    return scope.getAttribute(IMMERSIVE_STATE_ATTR) === '1';
+  }
+
+  function createImmersiveToggle(tabWrapper, scope) {
+    const label = document.createElement('label');
+    label.className = IMMERSIVE_TOGGLE_CLASS;
+    label.title = '只保留本楼层评论正文';
+
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = isImmersiveScopeActive(scope);
+    input.addEventListener('change', () => {
+      setImmersiveScopeActive(findImmersiveScope(tabWrapper), input.checked);
+    });
+
+    const text = document.createElement('span');
+    text.textContent = '沉浸阅读';
+
+    label.append(input, text);
+    return label;
+  }
+
+  function removeImmersiveReadingControls() {
+    document.querySelectorAll(`.${IMMERSIVE_TOGGLE_CLASS}`).forEach((control) => control.remove());
+    document.querySelectorAll(`.${IMMERSIVE_SCOPE_CLASS}`).forEach((scope) => {
+      scope.setAttribute(IMMERSIVE_STATE_ATTR, '0');
+      syncImmersiveScope(scope, false);
+    });
+  }
+
+  function installImmersiveReadingControls() {
+    if (!isTiebaThreadPage() || !settings.showImmersiveReadingToggle) {
+      removeImmersiveReadingControls();
+      return;
+    }
+
+    document.querySelectorAll('.card-tab-wrapper').forEach((tabWrapper) => {
+      const scope = findImmersiveScope(tabWrapper);
+      let toggle = tabWrapper.querySelector(`.${IMMERSIVE_TOGGLE_CLASS}`);
+
+      if (!toggle) {
+        toggle = createImmersiveToggle(tabWrapper, scope);
+        tabWrapper.appendChild(toggle);
+      }
+
+      const input = toggle.querySelector('input');
+      const active = isImmersiveScopeActive(scope);
+      if (input) input.checked = active;
+      syncImmersiveScope(scope, active);
+    });
   }
 
   function findImageWrapper(target) {
@@ -484,6 +822,7 @@
   function applyFeatures() {
     const contentRules = normalizeRules(settings.hideContentRules);
 
+    document.documentElement.classList.toggle(HIDE_RIGHT_SIDEBAR_CLASS, settings.hideRightSidebar);
     document.documentElement.classList.toggle(COMPACT_MODE_CLASS, settings.compactMode);
     document.documentElement.classList.toggle(IMAGE_SCALE_CLASS, settings.scaleCommentImages);
 
@@ -504,6 +843,7 @@
     });
 
     installReverseButtons();
+    installImmersiveReadingControls();
   }
 
   function scheduleApplyFeatures() {
@@ -993,6 +1333,20 @@
 
     const body = document.createElement('div');
     body.className = 'body';
+    body.appendChild(
+      createSwitch(
+        'hideRightSidebar',
+        '隐藏右侧边栏',
+        '隐藏页面右侧导航栏。'
+      )
+    );
+    body.appendChild(
+      createSwitch(
+        'showImmersiveReadingToggle',
+        '显示沉浸阅读开关',
+        '在每个楼层的评论标签栏中显示沉浸阅读开关。'
+      )
+    );
     body.appendChild(
       createSwitch(
         'compactMode',
