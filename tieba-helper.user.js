@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         贴吧助手
 // @namespace    https://tieba.baidu.com/
-// @version      1.4.0
-// @description  右侧呼出面板管理贴吧浏览增强功能，支持隐藏楼中楼预览、按正文内容隐藏评论、缩小评论图片和悬浮预览图片。
+// @version      1.8.0
+// @description  右侧呼出面板管理贴吧浏览增强功能，支持紧凑模式、隐藏楼中楼预览、按正文内容隐藏评论、缩小评论图片、悬浮预览图片和单条倒观。
 // @match        https://tieba.baidu.com/*
 // @match        http://tieba.baidu.com/*
 // @run-at       document-start
@@ -17,14 +17,18 @@
   const CONTENT_HIDDEN_CLASS = 'tm-hide-comment-by-content';
   const IMAGE_SCALE_CLASS = 'tm-scale-comment-images';
   const IMAGE_PREVIEW_CLASS = 'tm-comment-image-preview';
+  const REVERSE_BUTTON_CLASS = 'tm-reverse-comment-button';
+  const COMPACT_MODE_CLASS = 'tm-tieba-compact-mode';
   const STORAGE_KEY = 'tm-tieba-helper-settings';
 
   const DEFAULT_SETTINGS = {
+    compactMode: true,
     hideLzlPreview: true,
     hideByContent: true,
     hideContentRules: ['3'],
     scaleCommentImages: true,
     previewCommentImages: true,
+    showReverseButtons: true,
     panelOpen: false
   };
 
@@ -37,6 +41,7 @@
   let currentPreviewTarget = null;
   let currentPreviewUrl = '';
   let previewEventsInstalled = false;
+  const richTextSnapshots = new WeakMap();
   let ui = null;
 
   function loadSettings() {
@@ -68,6 +73,157 @@
     return Array.from(new Set(rules.map(normalizeText).filter(Boolean)));
   }
 
+  function isTiebaThreadPage() {
+    const pathname =
+      window.location && window.location.pathname
+        ? window.location.pathname
+        : typeof location !== 'undefined'
+          ? location.pathname
+          : '';
+
+    return /^\/p\//.test(pathname);
+  }
+
+  function reverseText(text) {
+    return Array.from(String(text || '')).reverse().join('');
+  }
+
+  function collectTextNodes(root) {
+    const nodes = [];
+
+    function walk(node) {
+      if (!node) return;
+
+      if (node.nodeType === 3) {
+        nodes.push(node);
+        return;
+      }
+
+      if (node.nodeType !== 1 && node !== root) return;
+
+      const tagName = node.tagName || '';
+      if (/^(SCRIPT|STYLE|TEXTAREA|INPUT)$/.test(tagName)) return;
+
+      Array.from(node.childNodes || []).forEach(walk);
+    }
+
+    walk(root);
+    return nodes;
+  }
+
+  function createRichTextSnapshot(root) {
+    const nodes = collectTextNodes(root);
+
+    if (nodes.length === 0) {
+      return {
+        type: 'element',
+        value: root.textContent || ''
+      };
+    }
+
+    return {
+      type: 'nodes',
+      nodes,
+      values: nodes.map((node) => node.nodeValue || '')
+    };
+  }
+
+  function getSnapshotText(snapshot) {
+    return snapshot.type === 'nodes' ? snapshot.values.join('') : snapshot.value;
+  }
+
+  function setSnapshotText(root, snapshot, text) {
+    if (snapshot.type === 'element') {
+      root.textContent = text;
+      return;
+    }
+
+    const chars = Array.from(text);
+    let offset = 0;
+
+    snapshot.nodes.forEach((node, index) => {
+      const length = Array.from(snapshot.values[index] || '').length;
+      node.nodeValue = chars.slice(offset, offset + length).join('');
+      offset += length;
+    });
+  }
+
+  function getCommentRichText(comment) {
+    return comment.querySelector('.comment-content .pb-rich-text');
+  }
+
+  function ensureRichTextSnapshot(richText) {
+    if (!richTextSnapshots.has(richText)) {
+      richTextSnapshots.set(richText, createRichTextSnapshot(richText));
+    }
+
+    return richTextSnapshots.get(richText);
+  }
+
+  function toggleSingleCommentReverse(comment) {
+    const richText = getCommentRichText(comment);
+    if (!richText) return;
+
+    const snapshot = ensureRichTextSnapshot(richText);
+    const isActive = richText.getAttribute('data-tieba-helper-reversed') === '1';
+    const originalText = getSnapshotText(snapshot);
+    const targetText = isActive ? originalText : reverseText(originalText);
+
+    setSnapshotText(richText, snapshot, targetText);
+    richText.setAttribute('data-tieba-helper-reversed', isActive ? '0' : '1');
+  }
+
+  function createReverseButton(comment) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = REVERSE_BUTTON_CLASS;
+    button.textContent = '倒观';
+    button.title = '切换这条评论正文的前后顺序';
+    button.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleSingleCommentReverse(comment);
+    });
+
+    return button;
+  }
+
+  function findReverseButtonHost(comment) {
+    return (
+      comment.querySelector('.comment-desc-right') ||
+      comment.querySelector('.pc-pb-comments-desc') ||
+      comment.querySelector('.comment-content') ||
+      comment
+    );
+  }
+
+  function insertReverseButton(comment, button) {
+    const reply = comment.querySelector('.reply-container');
+
+    if (reply && reply.parentElement) {
+      reply.parentElement.insertBefore(button, reply.nextSibling);
+      return;
+    }
+
+    findReverseButtonHost(comment).appendChild(button);
+  }
+
+  function installReverseButtons() {
+    if (!isTiebaThreadPage()) return;
+
+    if (!settings.showReverseButtons) {
+      document.querySelectorAll(`.${REVERSE_BUTTON_CLASS}`).forEach((button) => button.remove());
+      return;
+    }
+
+    document.querySelectorAll('.pb-comment-item, .pb-lzl-item').forEach((comment) => {
+      if (comment.querySelector(`.${REVERSE_BUTTON_CLASS}`)) return;
+      if (!getCommentRichText(comment)) return;
+
+      insertReverseButton(comment, createReverseButton(comment));
+    });
+  }
+
   function saveSettings() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   }
@@ -80,6 +236,22 @@
     style.textContent = `
       .${HIDDEN_CLASS} > .pb-lzl-item {
         display: none !important;
+      }
+
+      .${COMPACT_MODE_CLASS} .pb-comment-item {
+        padding: 4px 11px !important;
+      }
+
+      .${COMPACT_MODE_CLASS} .pb-lzl-item {
+        margin-top: 4px !important;
+      }
+
+      .${COMPACT_MODE_CLASS} .pc-pb-comments-desc {
+        margin-top: 0 !important;
+      }
+
+      .${COMPACT_MODE_CLASS} .show-more-lzl {
+        margin-top: 0 !important;
       }
 
       .${CONTENT_HIDDEN_CLASS} {
@@ -115,6 +287,28 @@
         height: auto;
         border-radius: 6px;
         object-fit: contain;
+      }
+
+      .${REVERSE_BUTTON_CLASS} {
+        display: inline-flex !important;
+        align-items: center;
+        justify-content: center;
+        min-width: 0;
+        height: 24px;
+        margin-left: 4px;
+        border: 0;
+        border-radius: 4px;
+        padding: 0 6px;
+        background: transparent;
+        color: var(--cos-color-text-tiny);
+        cursor: pointer;
+        font-size: 14px;
+        line-height: 24px;
+      }
+
+      .${REVERSE_BUTTON_CLASS}:hover {
+        background-color: rgba(64, 112, 255, .10196);
+        color: #4070ff;
       }
     `;
 
@@ -290,6 +484,7 @@
   function applyFeatures() {
     const contentRules = normalizeRules(settings.hideContentRules);
 
+    document.documentElement.classList.toggle(COMPACT_MODE_CLASS, settings.compactMode);
     document.documentElement.classList.toggle(IMAGE_SCALE_CLASS, settings.scaleCommentImages);
 
     if (!settings.previewCommentImages) {
@@ -307,6 +502,8 @@
     document.querySelectorAll('.pb-comment-item, .pb-lzl-item').forEach((comment) => {
       comment.classList.toggle(CONTENT_HIDDEN_CLASS, shouldHideCommentByContent(comment, contentRules));
     });
+
+    installReverseButtons();
   }
 
   function scheduleApplyFeatures() {
@@ -798,6 +995,13 @@
     body.className = 'body';
     body.appendChild(
       createSwitch(
+        'compactMode',
+        '紧凑模式',
+        '压缩评论区上下间距，提升帖子浏览密度。'
+      )
+    );
+    body.appendChild(
+      createSwitch(
         'hideLzlPreview',
         '隐藏楼中楼预览',
         '只保留“展开 N 条回复”，默认露出的楼中楼评论会被折叠。'
@@ -821,7 +1025,14 @@
       createSwitch(
         'previewCommentImages',
         '悬浮预览图片',
-        '鼠标移到评论图片上时，在图片上方或下方显示预览。'
+        '鼠标移到评论图片上时，在缩略图下方显示预览。'
+      )
+    );
+    body.appendChild(
+      createSwitch(
+        'showReverseButtons',
+        '显示倒观按钮',
+        '在每条评论的“回复”后显示单条倒观按钮。'
       )
     );
     body.appendChild(createContentRuleSection());
